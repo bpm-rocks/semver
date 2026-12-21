@@ -1,0 +1,48 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install bpm
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/bpm" https://raw.githubusercontent.com/bpm-rocks/bpm/master/bpm
+          chmod 755 "$RUNNER_TEMP/bin/bpm"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The library has no dependencies. The tests use unittest, which needs
+      # is, assign, strict and time. Install them straight from their GitHub
+      # tarballs, dependencies first, so the build does not rely on the
+      # registry.
+      - name: Install dependencies
+        run: |
+          for package in is assign strict time unittest; do
+            bpm install "$package" "https://github.com/bpm-rocks/$package/archive/master.tar.gz"
+          done
+
+      - name: Run tests
+        run: bpm run test
+
+      # Mount the checkout at the same path: bpm stores absolute paths.
+      - name: Run tests with Bash 3.2
+        run: |
+          docker run --rm -v "$PWD:$PWD" -v "$RUNNER_TEMP/bin/bpm:/bpmbin/bpm:ro" \
+            -w "$PWD" -e HOME=/tmp bash:3.2 \
+            bash -c 'PATH=/bpmbin:$PATH; bpm-modules/.bin/unittest test/*.test'
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck libsemver test/*.test test/fixtures
