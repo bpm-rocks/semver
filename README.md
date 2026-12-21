@@ -75,10 +75,12 @@ Ranges work like [npm's](https://github.com/npm/node-semver#ranges).
 | `>1.2`, `>1`          | `>=1.3.0`, `>=2.0.0`                                   |
 | `<=1.2`, `<=1`        | `<1.3.0`, `<2.0.0`                                     |
 | `>=1.2`, `<1.2`       | `>=1.2.0`, `<1.2.0`                                    |
+| `1.2.3 - 2.3.4`       | `>=1.2.3 <=2.3.4`: both ends included                  |
+| `1.2 - 2`             | `>=1.2.0 <3.0.0`: a partial end covers its whole range |
 | `A B`                 | Both A and B (items separated by spaces)               |
 | `A \|\| B`            | A or B                                                 |
 
-Spaces after an operator are allowed (`>= 1.2.3`). Wildcards can only follow numbers (`1.x` is valid, `x.1` and `1.x.3` are not), and a prerelease needs a full version (`1.2.3-beta`, not `1.2-beta`). Numbers in ranges can be at most 9007199254740991, like npm. Hyphen ranges (`1.2.3 - 2.3.4`), `~>` and npm's "loose" mode are not supported and are reported as invalid.
+Spaces after an operator are allowed (`>= 1.2.3`). Wildcards can only follow numbers (`1.x` is valid, `x.1` and `1.x.3` are not), and a prerelease needs a full version (`1.2.3-beta`, not `1.2-beta`). Numbers in ranges can be at most 9007199254740991, like npm. In a hyphen range, the `-` needs a space on each side and neither end can have an operator. `~>` and npm's "loose" mode are not supported and are reported as invalid.
 
 
 Prereleases in ranges

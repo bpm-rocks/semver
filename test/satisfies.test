@@ -12,7 +12,7 @@ unittest::setup() {
 
 # Rows are "STATUS VERSION RANGE": 0 when VERSION is in RANGE, 1 when not.
 # Most rows come from npm's range-include and range-exclude tests, without
-# the loose, includePrerelease and hyphen-range cases.
+# the loose and includePrerelease cases.
 
 unittest::case::exact() {
     fixture::satisfies <<'TABLE'
@@ -231,6 +231,33 @@ unittest::case::wildcards-and-partial-versions() {
 TABLE
 }
 
+unittest::case::hyphen-ranges() {
+    fixture::satisfies <<'TABLE'
+0 1.2.3 1.0.0 - 2.0.0
+0 1.0.0 1.0.0 - 2.0.0
+0 2.0.0 1.0.0 - 2.0.0
+0 1.2.3 1.2.3 - 2.3.4
+0 2.3.4 1.2.3 - 2.3.4
+0 1.2.0 1.2 - 2
+0 2.9.9 1.2 - 2
+0 2.3.9 1.2.3 - 2.3
+0 0.0.1 * - 1
+0 1.2.3-beta 1.2.3-alpha - 2.0.0
+0 5.0.0 1.0.0 - 2.0.0 || 5.x
+0 1.5.0 1.0.0 - 2.0.0 >=1.4.0
+0 1.2.3 v1.0.0 - v2.0.0
+1 2.2.3 1.0.0 - 2.0.0
+1 0.9.9 1.0.0 - 2.0.0
+1 2.3.5 1.2.3 - 2.3.4
+1 1.2.2 1.2.3 - 2.3.4
+1 3.0.0 1.2 - 2
+1 1.1.9 1.2 - 2
+1 2.4.0 1.2.3 - 2.3
+1 1.3.0 1.0.0 - 2.0.0 >=1.4.0
+1 1.5.0-beta 1.2.3 - 2.0.0
+TABLE
+}
+
 unittest::case::empty-range-is-any() {
     semver::satisfies 1.0.0 "" && semver::satisfies 0.0.0 "   " && ! semver::satisfies 1.0.0-beta ""
 }
@@ -328,7 +355,12 @@ TABLE
 unittest::case::invalid-ranges() {
     fixture::satisfies <<'TABLE'
 2 1.2.3 blerg
-2 1.2.3 1.0.0 - 2.0.0
+2 1.2.3 >1.0.0 - 2.0.0
+2 1.2.3 1.0.0 - <2.0.0
+2 1.2.3 1.0.0 -
+2 1.2.3 - 2.0.0
+2 1.2.3 1.0.0 - - 2.0.0
+2 1.2.3 1.0.0 -2.0.0
 2 1.2.3 >=1.2.3 <
 2 1.2.3 ^
 2 1.2.3 1.x.3

@@ -438,6 +438,18 @@ semver::satisfies() {
         while [[ "$i" -lt "${#items[@]}" ]]; do
             item=${items[i]}
 
+            # Hyphen range "A - B" means ">=A <=B". Neither side has an operator.
+            if [[ "${items[i + 1]-}" == - && -n "${items[i + 2]-}" ]]; then
+                case "$item${items[i + 2]}" in
+                    *[\<\>=^~]*) ;;
+                    *)
+                        items[i + 2]="<=${items[i + 2]}"
+                        item=">=$item"
+                        i=$((i + 1))
+                        ;;
+                esac
+            fi
+
             # Allow a space after the operator, as in ">= 1.2.3".
             case "$item" in
                 '>' | '>=' | '<' | '<=' | '=' | '^' | '~')
