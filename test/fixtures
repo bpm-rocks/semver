@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Helpers for table-driven tests. Sourced from unittest::setup. Each helper
+# reads a table from stdin, checks every row, prints the rows that fail and
+# returns 1 when any row failed. Empty lines and lines starting with "#" are
+# skipped.
+
+# The library is loaded by path, which ShellCheck can not follow.
+# shellcheck disable=SC1091
+. ../libsemver
+
+# Rows: EXPECTED_STATUS VERSION
+fixture::isValid() {
+    local expected version result failed=0
+
+    while read -r expected version; do
+        [[ -n "$expected" && "$expected" != '#'* ]] || continue
+        semver::isValid "$version" && result=0 || result=$?
+
+        if [[ "$result" != "$expected" ]]; then
+            echo "isValid '$version': expected $expected, got $result" >&2
+            failed=1
+        fi
+    done
+
+    return "$failed"
+}
+
+# Rows: EXPECTED_RESULT A B
+# The comparison is also checked in reverse (B A gives the opposite).
+fixture::compare() {
+    local expected a b result failed=0
+
+    while read -r expected a b; do
+        [[ -n "$expected" && "$expected" != '#'* ]] || continue
+        result="unset"
+        semver::compare result "$a" "$b" || result="status $?"
+
+        if [[ "$result" != "$expected" ]]; then
+            echo "compare '$a' '$b': expected $expected, got $result" >&2
+            failed=1
+        fi
+
+        result="unset"
+        semver::compare result "$b" "$a" || result="status $?"
+
+        if [[ "$result" != "$((0 - expected))" ]]; then
+            echo "compare '$b' '$a': expected $((0 - expected)), got $result" >&2
+            failed=1
+        fi
+    done
+
+    return "$failed"
+}
+
+# Rows: EXPECTED_STATUS VERSION RANGE
+# The range is the rest of the line, so it may hold spaces. Messages on
+# stderr are expected for status 2 and only shown for unexpected results.
+fixture::satisfies() {
+    local expected version range result failed=0 message
+
+    while read -r expected version range; do
+        [[ -n "$expected" && "$expected" != '#'* ]] || continue
+        message=$(semver::satisfies "$version" "$range" 2>&1) && result=0 || result=$?
+
+        if [[ "$result" != "$expected" ]]; then
+            echo "satisfies '$version' '$range': expected $expected, got $result $message" >&2
+            failed=1
+        elif [[ "$result" == 2 && "$message" != "semver: invalid "* ]]; then
+            echo "satisfies '$version' '$range': unexpected message: $message" >&2
+            failed=1
+        elif [[ "$result" != 2 && -n "$message" ]]; then
+            echo "satisfies '$version' '$range': unexpected output: $message" >&2
+            failed=1
+        fi
+    done
+
+    return "$failed"
+}

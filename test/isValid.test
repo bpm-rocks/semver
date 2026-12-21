@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+
+# The fixtures are loaded by path, which ShellCheck can not follow.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./fixtures
+}
+
+unittest::case::valid-versions() {
+    fixture::isValid <<'TABLE'
+0 0.0.0
+0 1.2.3
+0 10.20.30
+0 v1.2.3
+0 1.2.3-0
+0 1.2.3-alpha
+0 1.2.3-alpha.1
+0 1.2.3-0a
+0 1.2.3--
+0 1.2.3-x-y.z--
+0 1.2.3-alpha-1.beta-2
+0 1.2.3+build
+0 1.2.3+001
+0 1.2.3+build.5.x-y
+0 1.2.3-rc.1+build.5
+0 1.0.0-alpha+beta
+0 9007199254740991.0.0
+0 99999999999999999999.99999999999999999999.99999999999999999999
+0 1.2.3-99999999999999999999999
+TABLE
+}
+
+unittest::case::invalid-versions() {
+    fixture::isValid <<'TABLE'
+1 1
+1 1.2
+1 1.2.3.4
+1 01.2.3
+1 1.02.3
+1 1.2.03
+1 1.2.3-
+1 1.2.3-01
+1 1.2.3-alpha.01
+1 1.2.3-beta..1
+1 1.2.3-.beta
+1 1.2.3-beta.
+1 1.2.3+
+1 1.2.3+a..b
+1 1.2.3-be$ta
+1 1.2.3-béta
+1 1.2.3+b_d
+1 a.b.c
+1 1.x.3
+1 1.2.*
+1 V1.2.3
+1 vv1.2.3
+1 =1.2.3
+1 -1.2.3
+1 1.-2.3
+1 ^1.2.3
+1 1.2.3beta
+TABLE
+}
+
+unittest::case::empty-is-invalid() {
+    ! semver::isValid ""
+}
+
+unittest::case::missing-argument-is-invalid() {
+    ! semver::isValid
+}
+
+unittest::case::spaces-are-invalid() {
+    ! semver::isValid " 1.2.3" && ! semver::isValid "1.2.3 " && ! semver::isValid "1.2. 3"
+}
+
+unittest::case::newline-is-invalid() {
+    ! semver::isValid $'1.2.3\n' && ! semver::isValid $'1.2.3\n4.5.6'
+}
+
+unittest::case::glob-characters-are-invalid() {
+    ! semver::isValid '*' && ! semver::isValid '1.2.?' && ! semver::isValid '[1].2.3'
+}
+
+unittest::case::prints-nothing() {
+    [[ -z "$(semver::isValid 1.2.3; semver::isValid nope)" ]]
+}
