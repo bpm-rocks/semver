@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+
+# The fixtures are loaded by path, which ShellCheck can not follow.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./fixtures
+}
+
+unittest::case::core-numbers() {
+    fixture::compare <<'TABLE'
+0 0.0.0 0.0.0
+0 1.2.3 1.2.3
+1 0.0.1 0.0.0
+1 1.0.0 0.9.9
+1 0.10.0 0.9.0
+1 0.99.0 0.10.0
+1 2.0.0 1.2.3
+1 1.10.0 1.9.0
+1 1.0.10 1.0.9
+1 10.0.0 9.0.0
+1 3.0.0 2.7.2+asdf
+1 100000000000000000000.0.0 99999999999999999999.0.0
+1 1.2.100000000000000000000 1.2.99999999999999999999
+TABLE
+}
+
+# Semantic Versioning 2.0.0, section 11, and npm's comparison tests.
+unittest::case::prereleases() {
+    fixture::compare <<'TABLE'
+1 0.0.0 0.0.0-foo
+1 1.2.3 1.2.3-asdf
+1 1.2.3 1.2.3-4
+1 1.2.3 1.2.3-4-foo
+1 1.2.3-5-foo 1.2.3-5
+1 1.2.3-5 1.2.3-4
+1 1.2.3-5-foo 1.2.3-5-Foo
+1 1.2.3-a.10 1.2.3-a.5
+1 1.2.3-a.b 1.2.3-a.5
+1 1.2.3-a.b 1.2.3-a
+1 1.2.3-a.b.c.10.d.5 1.2.3-a.b.c.5.d.100
+1 1.2.3-r2 1.2.3-r100
+1 1.2.3-r100 1.2.3-R2
+1 1.2.3-a 1.2.3--
+1 1.2.3-A 1.2.3-9
+1 1.2.3-b 1.2.3-a
+1 1.2.3-ab 1.2.3-a
+1 1.2.3-0a 1.2.3-0
+1 1.2.3-1 1.2.3-0
+1 1.2.3-10 1.2.3-9
+1 1.2.3-alpha 1.2.3-99999999999999999999
+1 1.2.3-100000000000000000000 1.2.3-99999999999999999999
+1 1.2.4-alpha 1.2.3
+-1 1.0.0-alpha 1.0.0-alpha.1
+-1 1.0.0-alpha.1 1.0.0-alpha.beta
+-1 1.0.0-alpha.beta 1.0.0-beta
+-1 1.0.0-beta 1.0.0-beta.2
+-1 1.0.0-beta.2 1.0.0-beta.11
+-1 1.0.0-beta.11 1.0.0-rc.1
+-1 1.0.0-rc.1 1.0.0
+0 1.2.3-beta.1 1.2.3-beta.1
+TABLE
+}
+
+unittest::case::build-metadata-and-v-are-ignored() {
+    fixture::compare <<'TABLE'
+0 1.2.3 v1.2.3
+0 v1.2.3 v1.2.3
+0 1.2.3 1.2.3+build
+0 1.2.3+a 1.2.3+b
+0 1.2.3-beta+build 1.2.3-beta+other
+1 v1.0.0 0.9.9
+1 v0.0.0 0.0.0-foo
+-1 1.2.3-beta+zzz 1.2.3-rc+aaa
+TABLE
+}
+
+unittest::case::sets-the-variable() {
+    local result=old
+
+    semver::compare result 1.0.0 2.0.0 && [[ "$result" == -1 ]]
+}
+
+unittest::case::prints-nothing() {
+    local result
+
+    [[ -z "$(semver::compare result 1.0.0 2.0.0)" ]]
+}
+
+unittest::case::any-variable-name() {
+    # Names that semver uses internally must still reach the caller.
+    local semverMajor aPre i _x9
+
+    semver::compare semverMajor 2.0.0 1.0.0
+    semver::compare aPre 1.0.0-a 1.0.0-b
+    semver::compare i 1.0.0 1.0.0
+    semver::compare _x9 1.0.0 1.0.1
+    [[ "$semverMajor|$aPre|$i|$_x9" == "1|-1|0|-1" ]]
+}
+
+unittest::case::invalid-version() {
+    local result=old status message
+
+    message=$(semver::compare result 1.2 1.2.3 2>&1) && status=0 || status=$?
+    [[ "$status" == 2 && "$message" == "semver: invalid version: 1.2" && "$result" == old ]]
+}
+
+unittest::case::invalid-second-version() {
+    local result=old status message
+
+    message=$(semver::compare result 1.2.3 nope 2>&1) && status=0 || status=$?
+    [[ "$status" == 2 && "$message" == "semver: invalid version: nope" && "$result" == old ]]
+}
+
+unittest::case::invalid-version-keeps-variable() {
+    local result=old
+
+    semver::compare result 1.2.3 "" 2> /dev/null || [[ "$?" == 2 && "$result" == old ]]
+}
+
+unittest::case::missing-arguments() {
+    local status
+
+    semver::compare 2> /dev/null && status=0 || status=$?
+    [[ "$status" == 2 ]] || return 1
+    semver::compare result 2> /dev/null && status=0 || status=$?
+    [[ "$status" == 2 ]] || return 1
+    semver::compare result 1.0.0 2> /dev/null && status=0 || status=$?
+    [[ "$status" == 2 ]]
+}
+
+unittest::case::invalid-variable-names() {
+    local name status message
+
+    # The names in single quotes must not run code: they are not expanded.
+    # shellcheck disable=SC2016
+    for name in "" 1a a-b "a b" "a[1]" é aé "aéb" 'z[$(touch "$tempDir/ran")]' '$x' "a.b"; do
+        message=$(semver::compare "$name" 1.0.0 2.0.0 2>&1) && status=0 || status=$?
+
+        if [[ "$status" != 2 || "$message" != "semver::compare: invalid variable name: $name" ]]; then
+            echo "Name '$name' gave status $status: $message" >&2
+            return 1
+        fi
+    done
+}
+
+unittest::case::variable-name-does-not-run-code() {
+    local tempDir
+
+    tempDir=$(mktemp -d "${TMPDIR:-/tmp}/semver-test.XXXXXX")
+    semver::compare "z[\$(touch $tempDir/ran)]" 1.0.0 2.0.0 2> /dev/null || true
+    semver::compare "z[\`touch $tempDir/ran\`]" 1.0.0 2.0.0 2> /dev/null || true
+
+    if [[ -e "$tempDir/ran" ]]; then
+        rm -rf "$tempDir"
+        return 1
+    fi
+
+    rm -rf "$tempDir"
+}

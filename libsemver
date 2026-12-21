@@ -1,0 +1,500 @@
+#!/usr/bin/env bash
+# Semantic Versioning 2.0.0 (https://semver.org/) in pure Bash: validate and
+# compare versions, and match them against npm-style ranges. Only Bash
+# builtins are used, so this works in Bash 3.2 and newer without any other
+# program. This file only defines functions.
+
+
+# Internal. Checks that a major, minor or patch number in a range is at most
+# 9007199254740991 (2^53 - 1), the same limit as npm. This keeps the
+# arithmetic for ranges such as "^1.2.3" safe. Versions themselves are
+# compared as text, so their numbers can be of any size.
+#
+# $1 - Number without leading zeros.
+#
+# Returns 0 when the number is small enough, 1 otherwise.
+semver::_isSafeNumber() {
+    [[ "${#1}" -lt 16 ]] || [[ "${#1}" -eq 16 && "$1" -le 9007199254740991 ]]
+}
+
+
+# Internal. Sets the parts of the regular expressions that the caller should
+# make local: "id" (one prerelease identifier) and "build" (build metadata
+# without the "+"). Letters and digits are listed one by one because ranges
+# such as [a-z] can match other letters, such as "é", in some locales.
+semver::_patterns() {
+    local d=0123456789 l=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+
+    id="(0|[123456789][$d]*|[$d]*[$l-][$d$l-]*)"
+    build="[$d$l-]+(\\.[$d$l-]+)*"
+}
+
+
+# Internal. Parses a version. Leading "v" is allowed and build metadata
+# ("+...") is dropped. Sets these variables, which the caller should make
+# local: semverMajor, semverMinor, semverPatch and semverPre (the prerelease
+# part without the "-", empty when there is none).
+#
+# $1 - Version, such as "1.2.3", "v1.2.3-beta.1" or "1.2.3+build.5".
+#
+# Returns 0 when the version is valid, 1 otherwise.
+semver::_parse() {
+    local id build num='(0|[123456789][0123456789]*)' re
+
+    semver::_patterns
+    re="^v?$num\\.$num\\.$num(-($id(\\.$id)*))?(\\+$build)?\$"
+
+    [[ "$1" =~ $re ]] || return 1
+    semverMajor=${BASH_REMATCH[1]}
+    semverMinor=${BASH_REMATCH[2]}
+    semverPatch=${BASH_REMATCH[3]}
+    semverPre=${BASH_REMATCH[5]}
+}
+
+
+# Internal. Compares two numbers without leading zeros, of any length.
+#
+# $1 - First number.
+# $2 - Second number.
+#
+# Returns 0 when equal, 1 when the first is lower, 3 when it is higher.
+semver::_compareNumbers() {
+    if [[ "${#1}" -ne "${#2}" ]]; then
+        [[ "${#1}" -lt "${#2}" ]] && return 1
+
+        return 3
+    fi
+
+    [[ "$1" < "$2" ]] && return 1
+    [[ "$1" > "$2" ]] && return 3
+
+    return 0
+}
+
+
+# Internal. Compares two prerelease identifiers that are not numbers, in
+# ASCII order. Uses a lookup string so the locale does not matter.
+#
+# $1 - First identifier, made of 0-9, A-Z, a-z and "-".
+# $2 - Second identifier.
+#
+# Returns 0 when equal, 1 when the first is lower, 3 when it is higher.
+semver::_compareText() {
+    local i=0 a b order='-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+    while [[ "$i" -lt "${#1}" && "$i" -lt "${#2}" ]]; do
+        a=${order%%"${1:i:1}"*}
+        b=${order%%"${2:i:1}"*}
+
+        if [[ "${#a}" -ne "${#b}" ]]; then
+            [[ "${#a}" -lt "${#b}" ]] && return 1
+
+            return 3
+        fi
+
+        i=$((i + 1))
+    done
+
+    semver::_compareNumbers "${#1}" "${#2}"
+}
+
+
+# Internal. Compares two prerelease parts (without the "-") as described in
+# section 11 of Semantic Versioning 2.0.0. An empty part (a normal version)
+# is higher than any prerelease.
+#
+# $1 - First prerelease, such as "alpha.1", or empty.
+# $2 - Second prerelease, or empty.
+#
+# Returns 0 when equal, 1 when the first is lower, 3 when it is higher.
+semver::_comparePre() {
+    local a=$1 b=$2 x y
+
+    [[ "$a" == "$b" ]] && return 0
+    [[ -z "$a" ]] && return 3
+    [[ -z "$b" ]] && return 1
+
+    while true; do
+        x=${a%%.*}
+        y=${b%%.*}
+
+        if [[ "$x" != "$y" ]]; then
+            # Numbers are lower than identifiers with letters or "-".
+            if [[ "$x" != *[!0123456789]* ]]; then
+                [[ "$y" != *[!0123456789]* ]] || return 1
+                semver::_compareNumbers "$x" "$y"
+
+                return
+            fi
+
+            [[ "$y" != *[!0123456789]* ]] && return 3
+            semver::_compareText "$x" "$y"
+
+            return
+        fi
+
+        # Same identifiers so far: the shorter list is lower.
+        [[ "$a" == *.* ]] || return 1
+        [[ "$b" == *.* ]] || return 3
+        a=${a#*.}
+        b=${b#*.}
+    done
+}
+
+
+# Internal. Compares two versions. Build metadata is ignored.
+#
+# $1 - First version.
+# $2 - Second version.
+#
+# Returns 0 when equal, 1 when the first is lower, 3 when it is higher and 2
+# (with a message on stderr) when a version is not valid.
+semver::_compare() {
+    local aMajor aMinor aPatch aPre semverMajor semverMinor semverPatch semverPre
+
+    if ! semver::_parse "$1"; then
+        echo "semver: invalid version: $1" >&2
+
+        return 2
+    fi
+
+    aMajor=$semverMajor
+    aMinor=$semverMinor
+    aPatch=$semverPatch
+    aPre=$semverPre
+
+    if ! semver::_parse "$2"; then
+        echo "semver: invalid version: $2" >&2
+
+        return 2
+    fi
+
+    semver::_compareNumbers "$aMajor" "$semverMajor" || return
+    semver::_compareNumbers "$aMinor" "$semverMinor" || return
+    semver::_compareNumbers "$aPatch" "$semverPatch" || return
+    semver::_comparePre "$aPre" "$semverPre"
+}
+
+
+# Internal. Turns one range item, such as "^1.2.3", ">=1.2" or "1.x", into
+# simple comparators and adds them to the caller's "comparators" array as
+# "OPERATOR VERSION", where OPERATOR is =, <, <=, > or >=. Adds nothing
+# when the item matches any version.
+#
+# $1 - Range item.
+#
+# Returns 0 when the item is valid, 1 otherwise.
+semver::_comparators() {
+    local op='' major minor patch pre low='' high='' \
+        id build xr='(0|[123456789][0123456789]*|[xX*])' re
+
+    semver::_patterns
+    re="^v?$xr(\\.$xr(\\.$xr(-($id(\\.$id)*))?(\\+$build)?)?)?\$"
+
+    case "$1" in
+        '>='* | '<='*)
+            op=${1:0:2}
+            ;;
+
+        '>'* | '<'* | '='* | '^'* | '~'*)
+            op=${1:0:1}
+            ;;
+    esac
+
+    [[ "${1:${#op}}" =~ $re ]] || return 1
+
+    # Wildcards and missing parts become empty.
+    major=${BASH_REMATCH[1]//[xX*]/}
+    minor=${BASH_REMATCH[3]//[xX*]/}
+    patch=${BASH_REMATCH[5]//[xX*]/}
+    pre=${BASH_REMATCH[7]}
+
+    # After a wildcard, everything must be a wildcard. A prerelease needs a
+    # full version.
+    [[ -n "$major" || -z "$minor" ]] || return 1
+    [[ -n "$minor" || -z "$patch" ]] || return 1
+    [[ -n "$patch" || -z "$pre" ]] || return 1
+
+    for low in "$major" "$minor" "$patch"; do
+        [[ -z "$low" ]] || semver::_isSafeNumber "$low" || return 1
+    done
+
+    if [[ -z "$major" ]]; then
+        # "*", "x" and friends: ">*" and "<*" match nothing, the rest any.
+        case "$op" in
+            '>' | '<')
+                comparators[${#comparators[@]}]="< 0.0.0-0"
+                ;;
+        esac
+
+        return 0
+    fi
+
+    low=$major.${minor:-0}.${patch:-0}${pre:+-$pre}
+
+    if [[ -z "$minor" ]]; then
+        high=$((major + 1)).0.0-0
+    elif [[ -z "$patch" ]]; then
+        high=$major.$((minor + 1)).0-0
+    fi
+
+    case "$op" in
+        '^')
+            if [[ "$major" != 0 || -z "$minor" ]]; then
+                high=$((major + 1)).0.0-0
+            elif [[ "$minor" != 0 || -z "$patch" ]]; then
+                high=0.$((minor + 1)).0-0
+            else
+                high=0.0.$((patch + 1))-0
+            fi
+
+            comparators[${#comparators[@]}]=">= $low"
+            comparators[${#comparators[@]}]="< $high"
+            ;;
+
+        '~')
+            if [[ -n "$minor" ]]; then
+                high=$major.$((minor + 1)).0-0
+            fi
+
+            comparators[${#comparators[@]}]=">= $low"
+            comparators[${#comparators[@]}]="< $high"
+            ;;
+
+        '>')
+            if [[ -n "$patch" ]]; then
+                comparators[${#comparators[@]}]="> $low"
+            else
+                comparators[${#comparators[@]}]=">= ${high%-0}"
+            fi
+            ;;
+
+        '>=')
+            comparators[${#comparators[@]}]=">= $low"
+            ;;
+
+        '<')
+            if [[ -n "$patch" ]]; then
+                comparators[${#comparators[@]}]="< $low"
+            else
+                comparators[${#comparators[@]}]="< $low-0"
+            fi
+            ;;
+
+        '<=')
+            if [[ -n "$patch" ]]; then
+                comparators[${#comparators[@]}]="<= $low"
+            else
+                comparators[${#comparators[@]}]="< $high"
+            fi
+            ;;
+
+        *)
+            # Exact, with or without "=".
+            if [[ -n "$patch" ]]; then
+                comparators[${#comparators[@]}]="= $low"
+            else
+                comparators[${#comparators[@]}]=">= $low"
+                comparators[${#comparators[@]}]="< $high"
+            fi
+            ;;
+    esac
+}
+
+
+# Compares two versions, following Semantic Versioning 2.0.0. Build metadata
+# ("+...") is ignored and a leading "v" is allowed.
+#
+# $1 - Name of the variable to set to -1 (A is lower), 0 (same precedence)
+#      or 1 (A is higher).
+# $2 - Version A.
+# $3 - Version B.
+#
+# Examples
+#
+#   semver::compare result 1.2.3 1.10.0
+#   echo "$result"  # -1
+#
+#   semver::compare result 1.0.0 1.0.0-rc.1
+#   echo "$result"  # 1
+#
+# Returns 0 on success. Returns 2 with a message on stderr when a version or
+# the variable name is not valid; the variable is then not changed.
+semver::compare() {
+    # No local variables here: they could hide the caller's variable. The
+    # letters are listed one by one, as in semver::_patterns.
+    if [[ ! "${1-}" =~ ^[_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz][_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]*$ ]]; then
+        echo "semver::compare: invalid variable name: ${1-}" >&2
+
+        return 2
+    fi
+
+    if semver::_compare "${2-}" "${3-}"; then
+        printf -v "$1" '%s' 0
+    else
+        case "$?" in
+            1)
+                printf -v "$1" '%s' -1
+                ;;
+
+            3)
+                printf -v "$1" '%s' 1
+                ;;
+
+            *)
+                return 2
+                ;;
+        esac
+    fi
+}
+
+
+# Checks whether a string is a valid Semantic Versioning 2.0.0 version. A
+# leading "v" is allowed, and so is build metadata ("+...").
+#
+# $1 - Version to check.
+#
+# Examples
+#
+#   semver::isValid 1.2.3-beta.1+build.5  # Valid
+#   semver::isValid v1.2.3                # Valid
+#   semver::isValid 1.2                   # Not valid
+#
+# Returns 0 when valid, 1 otherwise.
+semver::isValid() {
+    local semverMajor semverMinor semverPatch semverPre
+
+    semver::_parse "${1-}"
+}
+
+
+# Checks whether a version is in a range. Ranges work like npm's:
+#
+#   1.2.3  =1.2.3      Exactly this version (build metadata ignored).
+#   >1.2.3 >=1.2.3     Higher; higher or equal.
+#   <1.2.3 <=1.2.3     Lower; lower or equal.
+#   ^1.2.3             Same major version (>=1.2.3 <2.0.0). Below 1.0.0,
+#                      same minor (^0.2.3: <0.3.0), below 0.1.0 same patch
+#                      (^0.0.3: <0.0.4).
+#   ~1.2.3             Same minor version (>=1.2.3 <1.3.0).
+#   1.x 1.2.x * 1 1.2  Wildcards and partial versions (* or empty: any).
+#   A B                Space-separated items must all match.
+#   A || B             Either side may match.
+#
+# A version with a prerelease, such as 1.2.3-beta, only matches when one
+# item of the same "||" side has a prerelease on the same major, minor and
+# patch (1.2.3), as in npm. So ">1.2.3-alpha" matches 1.2.3-beta, but
+# ">1.2.2" and "*" do not.
+#
+# $1 - Version.
+# $2 - Range.
+#
+# Examples
+#
+#   semver::satisfies 1.4.2 '^1.2.0'               # Yes
+#   semver::satisfies 2.0.0 '>=1.0.0 <2.0.0'       # No
+#   semver::satisfies 0.3.0 '^0.2.0 || ^0.3.0'     # Yes
+#
+# Returns 0 when the version is in the range, 1 when it is not, and 2 with
+# a message on stderr when the version or the range is not valid.
+semver::satisfies() {
+    local semverMajor semverMinor semverPatch semverPre version core \
+        rest side found=1 matches i item op target status comparators items
+
+    if ! semver::_parse "${1-}"; then
+        echo "semver: invalid version: ${1-}" >&2
+
+        return 2
+    fi
+
+    version=$1
+    core=$semverMajor.$semverMinor.$semverPatch
+    rest=${2-}
+
+    if [[ "$rest" == *$'\n'* ]]; then
+        echo "semver: invalid range: $rest" >&2
+
+        return 2
+    fi
+
+    # Every side of "||" is checked, so an invalid range is always reported.
+    while true; do
+        side=${rest%%"||"*}
+        comparators=()
+        items=()
+        side=${side//$'\t'/ }
+
+        # Split on spaces without word splitting, which would expand "*".
+        while true; do
+            side=${side#"${side%%[! ]*}"}
+            [[ -n "$side" ]] || break
+            item=${side%% *}
+            items[${#items[@]}]=$item
+            side=${side#"$item"}
+        done
+
+        i=0
+
+        while [[ "$i" -lt "${#items[@]}" ]]; do
+            item=${items[i]}
+
+            # Allow a space after the operator, as in ">= 1.2.3".
+            case "$item" in
+                '>' | '>=' | '<' | '<=' | '=' | '^' | '~')
+                    i=$((i + 1))
+                    item=$item${items[i]-}
+                    ;;
+            esac
+
+            if ! semver::_comparators "$item"; then
+                echo "semver: invalid range: ${2-}" >&2
+
+                return 2
+            fi
+
+            i=$((i + 1))
+        done
+
+        if [[ "$found" -ne 0 ]]; then
+            matches=true
+
+            # A prerelease needs a comparator with a prerelease on the same
+            # major.minor.patch.
+            if [[ -n "$semverPre" ]]; then
+                matches=false
+
+                for item in ${comparators[@]+"${comparators[@]}"}; do
+                    target=${item#* }
+
+                    if [[ "$target" == "$core"-* ]]; then
+                        matches=true
+                    fi
+                done
+            fi
+
+            for item in ${comparators[@]+"${comparators[@]}"}; do
+                op=${item%% *}
+                target=${item#* }
+                semver::_compare "$version" "$target" && status=0 || status=$?
+
+                case "$op:$status" in
+                    '=:0' | '<:1' | '<=:0' | '<=:1' | '>:3' | '>=:0' | '>=:3')
+                        ;;
+
+                    *)
+                        matches=false
+                        ;;
+                esac
+            done
+
+            if [[ "$matches" == true ]]; then
+                found=0
+            fi
+        fi
+
+        [[ "$rest" == *"||"* ]] || break
+        rest=${rest#*"||"}
+    done
+
+    return "$found"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "semver",
+  "version": "1.0.0",
+  "description": "Semantic Versioning 2.0.0 in pure Bash: validate and compare versions, and match npm-style ranges.",
+  "repo": "bpm-rocks/semver",
+  "license": "MIT",
+  "global": false,
+  "files": [
+    "libsemver"
+  ]
+}
